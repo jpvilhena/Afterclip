@@ -1,5 +1,8 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
+using System.Windows.Input;
+using CaptureMode = Afterclip.Windows.Capture.CaptureMode;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -28,6 +31,12 @@ public partial class SettingsWindow : Window
     private bool exiting;
     private Task<string?>? pendingSave;
     private HwndSource? windowSource;
+    private readonly HashSet<Key> heldKeys = new();
+    private ModifierKeys capturedModifiers;
+    private Key primaryKey;
+    private bool multiplePrimaryKeys;
+    private bool editingHotkey;
+    private bool hotkeyRegistered;
 
     public SettingsWindow()
     {
@@ -56,8 +65,10 @@ public partial class SettingsWindow : Window
         nint handle = new WindowInteropHelper(this).EnsureHandle();
         windowSource = HwndSource.FromHwnd(handle);
         windowSource.AddHook(HandleMessage);
-        if (!RegisterHotKey(handle, SaveHotkeyId, 0x4006, 0x79))
-            HotkeyText.Text = "Save hotkey unavailable";
+        RegisterSavedHotkey();
+        PreviewKeyDown += HotkeyKeyDown;
+        PreviewKeyUp += HotkeyKeyUp;
+        Deactivated += (_, _) => CancelHotkeyEdit();
 
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         timer.Tick += (_, _) => UpdateStatus();
@@ -306,6 +317,7 @@ public partial class SettingsWindow : Window
     {
         if (!exiting)
         {
+            CancelHotkeyEdit();
             e.Cancel = true;
             Hide();
         }
@@ -317,6 +329,7 @@ public partial class SettingsWindow : Window
         if (exiting)
             return;
         exiting = true;
+        editingHotkey = false;
         timer.Stop();
         await recorder.PauseAsync();
         if (pendingSave != null)
@@ -335,9 +348,111 @@ public partial class SettingsWindow : Window
         Application.Current.Shutdown();
     }
 
+    private void EditHotkey(object sender, RoutedEventArgs e)
+    {
+        if (editingHotkey)
+        {
+            CancelHotkeyEdit();
+            return;
+        }
+
+        if (hotkeyRegistered && windowSource != null)
+            UnregisterHotKey(windowSource.Handle, SaveHotkeyId);
+        hotkeyRegistered = false;
+        editingHotkey = true;
+        heldKeys.Clear();
+        capturedModifiers = ModifierKeys.None;
+        primaryKey = Key.None;
+        multiplePrimaryKeys = false;
+        HotkeyText.Text = "Press and release keys";
+        EditHotkeyButton.Content = "Cancel";
+        EditHotkeyButton.Focus();
+        Feedback.Text = "Hold the modifiers, press one other key, then release all keys.";
+    }
+
+    private void HotkeyKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!editingHotkey)
+            return;
+        e.Handled = true;
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Escape)
+        {
+            CancelHotkeyEdit();
+            return;
+        }
+
+        if (!heldKeys.Add(key))
+            return;
+        ModifierKeys modifier = SaveHotkey.ModifierFor(key);
+        if (modifier != ModifierKeys.None)
+            capturedModifiers |= modifier;
+        else if (primaryKey == Key.None)
+            primaryKey = key;
+        else if (primaryKey != key)
+            multiplePrimaryKeys = true;
+
+        if (primaryKey != Key.None)
+            HotkeyText.Text = new SaveHotkey(primaryKey, capturedModifiers).ToString();
+    }
+
+    private void HotkeyKeyUp(object sender, KeyEventArgs e)
+    {
+        if (!editingHotkey)
+            return;
+        e.Handled = true;
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (!heldKeys.Remove(key) || heldKeys.Count != 0)
+            return;
+
+        editingHotkey = false;
+        EditHotkeyButton.Content = "Edit hotkey";
+        var candidate = new SaveHotkey(primaryKey, capturedModifiers);
+        bool valid = !multiplePrimaryKeys && primaryKey is not (Key.None or Key.F12)
+            && (capturedModifiers != ModifierKeys.None || primaryKey is >= Key.F1 and <= Key.F24);
+        if (valid && TryRegisterHotkey(candidate))
+        {
+            profile = profile with { Hotkey = candidate };
+            HotkeyText.Text = candidate.ToString();
+            Feedback.Text = "Save hotkey updated.";
+            Persist();
+            return;
+        }
+
+        RegisterSavedHotkey();
+        Feedback.Text = valid
+            ? "That hotkey is unavailable. The previous shortcut is still selected."
+            : "Use one function key or a modifier plus one other key. F12 is reserved.";
+    }
+
+    private void CancelHotkeyEdit()
+    {
+        if (!editingHotkey)
+            return;
+        editingHotkey = false;
+        heldKeys.Clear();
+        EditHotkeyButton.Content = "Edit hotkey";
+        Feedback.Text = "";
+        RegisterSavedHotkey();
+    }
+
+    private void RegisterSavedHotkey()
+    {
+        hotkeyRegistered = TryRegisterHotkey(profile.Hotkey);
+        HotkeyText.Text = hotkeyRegistered ? profile.Hotkey.ToString() : "Save hotkey unavailable";
+    }
+
+    private bool TryRegisterHotkey(SaveHotkey hotkey)
+    {
+        int key = KeyInterop.VirtualKeyFromKey(hotkey.Key);
+        hotkeyRegistered = windowSource != null && key > 0 &&
+            RegisterHotKey(windowSource.Handle, SaveHotkeyId, 0x4000 | hotkey.NativeModifiers, (uint)key);
+        return hotkeyRegistered;
+    }
+
     private nint HandleMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message == 0x0312 && wParam == SaveHotkeyId)
+        if (message == 0x0312 && wParam == SaveHotkeyId && hotkeyRegistered && !editingHotkey)
         {
             handled = true;
             _ = SaveAsync();

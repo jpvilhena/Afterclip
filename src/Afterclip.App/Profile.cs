@@ -17,6 +17,7 @@ internal sealed record Profile
     public string? SourceIdentity { get; init; }
     public int Preset { get; init; }
     public int Seconds { get; init; } = 30;
+    public SaveHotkey Hotkey { get; init; } = SaveHotkey.Default;
     public bool Microphone { get; init; } = true;
     public bool ArmAtSignIn { get; init; }
     public string Folder { get; init; } = Path.Combine(
