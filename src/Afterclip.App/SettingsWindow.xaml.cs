@@ -272,7 +272,7 @@ public partial class SettingsWindow : Window
         {
             var path = await pendingSave;
             Feedback.Text = path == null ? "No replay is available yet." : $"Saved {System.IO.Path.GetFileName(path)}";
-            if (!IsVisible)
+            if (!IsVisible && !exiting)
             {
                 tray.BalloonTipTitle = "Afterclip";
                 tray.BalloonTipText = Feedback.Text;
@@ -282,7 +282,7 @@ public partial class SettingsWindow : Window
         catch (Exception error)
         {
             Feedback.Text = $"Could not save replay. {error.Message}";
-            if (!IsVisible)
+            if (!IsVisible && !exiting)
             {
                 tray.BalloonTipTitle = "Afterclip";
                 tray.BalloonTipText = Feedback.Text;
@@ -302,8 +302,8 @@ public partial class SettingsWindow : Window
         bool active = status.State is RecorderState.Armed or RecorderState.Starting or RecorderState.Interrupted;
         StatusText.Text = status.Message;
         AvailableText.Text = $"{status.Available.TotalSeconds:0.0} seconds available · {status.DroppedFrames} dropped frames";
-        ArmButton.Content = active ? "Disarm" : "Arm";
-        SaveButton.IsEnabled = status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
+        ArmButton.Content = status.State == RecorderState.Disarming ? "Disarming…" : active ? "Disarm" : "Arm";
+        SaveButton.IsEnabled = active && status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
         tray.Text = $"Afterclip · {status.State}";
         ArmButton.IsEnabled = ModeBox.IsEnabled = SourceBox.IsEnabled =
             QualityBox.IsEnabled = LengthBox.IsEnabled = MicBox.IsEnabled = SignInBox.IsEnabled = !busy && !exiting;
@@ -331,6 +331,7 @@ public partial class SettingsWindow : Window
         exiting = true;
         editingHotkey = false;
         timer.Stop();
+        UpdateStatus();
         await recorder.PauseAsync();
         if (pendingSave != null)
         {

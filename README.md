@@ -13,7 +13,9 @@ dotnet run --project src/Afterclip.App -c Release
 ```
 
 Select a source and click **Arm**. Save from the settings window, the tray menu,
-or **Ctrl+Shift+F10**. Closing the settings window hides it to the tray. Choose
+or **Ctrl+Shift+F10** by default. Choose **Edit hotkey**, hold the shortcut keys,
+then release them all to apply the new shortcut. **Disarm** ends capture,
+finishes any save in progress, and clears the in-memory replay. Closing the settings window hides it to the tray. Choose
 **Exit** from the tray to stop capture and close the app. Sign-in arming is
 opt-in. The clip folder defaults to **Videos\Afterclip**.
 

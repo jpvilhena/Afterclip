@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace Afterclip.Windows;
 
-public enum RecorderState { Paused, Starting, Armed, Interrupted, Failed }
+public enum RecorderState { Paused, Disarming, Starting, Armed, Interrupted, Failed }
 public sealed record RecorderStatus(RecorderState State, string Message, TimeSpan Available, long DroppedFrames);
 
 public interface IReplayRecorder
@@ -34,6 +34,7 @@ public sealed class Recorder : IReplayRecorder
     private long droppedFrames;
     private CancellationTokenSource? cancellation;
     private Task? captureTask;
+    private Task? disarmTask;
 
     public ReplayMethod Method => ReplayMethod.EncodedMemory;
 
@@ -59,7 +60,7 @@ public sealed class Recorder : IReplayRecorder
     {
         lock (gate)
         {
-            if (captureTask is { IsCompleted: false })
+            if (disarmTask != null || captureTask is { IsCompleted: false })
                 return;
 
             cancellation?.Dispose();
@@ -72,27 +73,39 @@ public sealed class Recorder : IReplayRecorder
         }
     }
 
-    public async Task PauseAsync()
+    public Task PauseAsync()
     {
-        Task? task;
         lock (gate)
         {
-            cancellation?.Cancel();
-            task = captureTask;
-        }
-        if (task != null)
-            await task.ConfigureAwait(false);
+            if (disarmTask != null)
+                return disarmTask;
 
-        lock (gate)
-        {
-            if (captureTask != task)
-                return;
+            state = RecorderState.Disarming;
+            message = "Disarming…";
+            var capture = captureTask;
+            var stop = cancellation;
+            return disarmTask = Task.Run(async () =>
+            {
+                if (stop != null)
+                    await stop.CancelAsync().ConfigureAwait(false);
+                if (capture != null)
+                    await capture.ConfigureAwait(false);
 
-            cancellation?.Dispose();
-            cancellation = null;
-            captureTask = null;
-            state = RecorderState.Paused;
-            message = "Paused";
+                await saveGate.WaitAsync().ConfigureAwait(false);
+                lock (gate)
+                {
+                    replay.Reset();
+                    format = null;
+                    droppedFrames = 0;
+                    stop?.Dispose();
+                    cancellation = null;
+                    captureTask = null;
+                    state = RecorderState.Paused;
+                    message = "Disarmed";
+                    saveGate.Release();
+                    disarmTask = null;
+                }
+            });
         }
     }
 
@@ -109,6 +122,8 @@ public sealed class Recorder : IReplayRecorder
             string source;
             lock (gate)
             {
+                if (disarmTask != null)
+                    return null;
                 snapshot = replay.TrySnapshot();
                 streamFormat = format;
                 source = clipName;
@@ -283,7 +298,7 @@ public sealed class Recorder : IReplayRecorder
                 {
                     lock (gate)
                     {
-                        if (started)
+                        if (started && disarmTask == null)
                             replay.AddAudio(sample);
                     }
                 }, audioCancellation.Token).ConfigureAwait(false);
@@ -308,6 +323,8 @@ public sealed class Recorder : IReplayRecorder
             {
                 lock (gate)
                 {
+                    if (disarmTask != null)
+                        return;
                     if (!started)
                     {
                         if (!sample.KeyFrame)
@@ -360,6 +377,8 @@ public sealed class Recorder : IReplayRecorder
     {
         lock (gate)
         {
+            if (disarmTask != null)
+                return;
             state = newState;
             message = text;
         }
