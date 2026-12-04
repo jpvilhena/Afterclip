@@ -18,7 +18,7 @@ public partial class SettingsWindow : Window
 {
     private static readonly int[] Lengths = [15, 30, 60, 120];
     private const int SaveHotkeyId = 1;
-    private readonly Recorder recorder = new();
+    private readonly IReplayRecorder recorder = new Recorder();
     private readonly Forms.NotifyIcon tray;
     private readonly Forms.ToolStripMenuItem trayArm;
     private readonly Forms.ToolStripMenuItem traySave;

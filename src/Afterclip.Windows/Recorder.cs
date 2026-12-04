@@ -11,7 +11,17 @@ namespace Afterclip.Windows;
 public enum RecorderState { Paused, Starting, Armed, Interrupted, Failed }
 public sealed record RecorderStatus(RecorderState State, string Message, TimeSpan Available, long DroppedFrames);
 
-public sealed class Recorder
+public interface IReplayRecorder
+{
+    ReplayMethod Method { get; }
+    RecorderStatus Status { get; }
+    void Arm(CaptureSource source, EncodingPreset preset, int seconds, bool microphone);
+    Task PauseAsync();
+    void Clear();
+    Task<string?> SaveAsync(string directory);
+}
+
+public sealed class Recorder : IReplayRecorder
 {
     private const long ReplayByteLimit = 160L * 1024 * 1024;
     private readonly object gate = new();
@@ -25,6 +35,7 @@ public sealed class Recorder
     private CancellationTokenSource? cancellation;
     private Task? captureTask;
 
+    public ReplayMethod Method => ReplayMethod.EncodedMemory;
 
     public RecorderStatus Status
     {
@@ -46,29 +57,43 @@ public sealed class Recorder
 
     public void Arm(CaptureSource source, EncodingPreset preset, int seconds, bool microphone)
     {
-        if (captureTask is { IsCompleted: false })
-            return;
-
-        cancellation?.Dispose();
-        cancellation = new CancellationTokenSource();
         lock (gate)
         {
+            if (captureTask is { IsCompleted: false })
+                return;
+
+            cancellation?.Dispose();
+            cancellation = new CancellationTokenSource();
             state = RecorderState.Starting;
             message = "Starting capture";
             droppedFrames = 0;
+            var token = cancellation.Token;
+            captureTask = Task.Run(() => RunAsync(source, preset, seconds, microphone, token));
         }
-        var token = cancellation.Token;
-        captureTask = Task.Run(() => RunAsync(source, preset, seconds, microphone, token));
     }
 
     public async Task PauseAsync()
     {
-        cancellation?.Cancel();
-        if (captureTask != null)
-            await captureTask.ConfigureAwait(false);
-        cancellation?.Dispose();
-        cancellation = null;
-        SetStatus(RecorderState.Paused, "Paused");
+        Task? task;
+        lock (gate)
+        {
+            cancellation?.Cancel();
+            task = captureTask;
+        }
+        if (task != null)
+            await task.ConfigureAwait(false);
+
+        lock (gate)
+        {
+            if (captureTask != task)
+                return;
+
+            cancellation?.Dispose();
+            cancellation = null;
+            captureTask = null;
+            state = RecorderState.Paused;
+            message = "Paused";
+        }
     }
 
     public async Task<string?> SaveAsync(string directory)
@@ -146,35 +171,105 @@ public sealed class Recorder
 
     private async Task CaptureAsync(CaptureSource source, EncodingPreset preset, int seconds, bool microphone, CancellationToken token)
     {
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var watch = WatchSourceAsync(source, session);
+        try
+        {
+            await CaptureSessionAsync(source, preset, seconds, microphone, session.Token).ConfigureAwait(false);
+            session.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && session.IsCancellationRequested)
+        {
+            throw new SourceInterruptedException("The selected source is unavailable.");
+        }
+        finally
+        {
+            session.Cancel();
+            await watch.ConfigureAwait(false);
+        }
+    }
+
+    private static async Task WatchSourceAsync(CaptureSource source, CancellationTokenSource session)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(session.Token).ConfigureAwait(false))
+            {
+                if (!CaptureSources.IsAvailable(source))
+                {
+                    session.Cancel();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (session.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task CaptureSessionAsync(CaptureSource source, EncodingPreset preset, int seconds, bool microphone, CancellationToken token)
+    {
         using var capture = new GraphicsCapture(source, preset.FramesPerSecond);
-        using var first = await ReadFrameAsync(capture, source, token).ConfigureAwait(false);
+        using var firstFrameTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        firstFrameTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var first = await ReadFrameAsync(capture, firstFrameTimeout.Token).ConfigureAwait(false);
+        firstFrameTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
         using var encoder = new MfVideoEncoder(first, preset);
         long origin = first.SystemRelativeTime.Ticks;
         bool started = false;
         string? audioWarning = null;
         using var audioCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         var audio = Task.Run(CaptureAudioAsync);
+        Direct3D11CaptureFrame? latest = null;
         try
         {
-            await EncodeAsync(first).ConfigureAwait(false);
-            first.Dispose();
-
-            long nextSourceCheck = Environment.TickCount64 + 500;
+            await EncodeAsync(first, 0).ConfigureAwait(false);
+            long lastTimestamp = 0;
+            using var clock = new PeriodicTimer(TimeSpan.FromMilliseconds(125));
+            var tick = clock.WaitForNextTickAsync(token).AsTask();
+            var next = capture.Frames.WaitToReadAsync(token).AsTask();
             while (!token.IsCancellationRequested)
             {
-                if (Environment.TickCount64 >= nextSourceCheck)
+                await Task.WhenAny(next, tick).ConfigureAwait(false);
+                if (next.IsCompleted)
                 {
-                    if (!CaptureSources.IsAvailable(source))
-                        throw new SourceInterruptedException("The selected source is unavailable.");
-                    nextSourceCheck = Environment.TickCount64 + 500;
+                    await RequireFramesAsync(next, token).ConfigureAwait(false);
+                    if (capture.Frames.TryRead(out var frame))
+                    {
+                        if (latest == null)
+                            first.Dispose();
+                        else
+                            latest.Dispose();
+                        latest = frame;
+                        long timestamp = frame.SystemRelativeTime.Ticks - origin;
+                        if (timestamp > lastTimestamp)
+                        {
+                            await EncodeAsync(frame, timestamp).ConfigureAwait(false);
+                            lastTimestamp = timestamp;
+                        }
+                    }
+                    next = capture.Frames.WaitToReadAsync(token).AsTask();
                 }
 
-                using var frame = await ReadFrameAsync(capture, source, token).ConfigureAwait(false);
-                await EncodeAsync(frame).ConfigureAwait(false);
+                if (tick.IsCompleted)
+                {
+                    await tick.ConfigureAwait(false);
+                    // WGC can stop delivering frames while the pixels are unchanged.
+                    // A sparse refresh keeps video and audio on the same wall-clock timeline.
+                    long timestamp = Vortice.MediaFoundation.MediaFactory.MFGetSystemTime() - origin;
+                    if (timestamp - lastTimestamp >= TimeSpan.TicksPerSecond / 4)
+                    {
+                        await EncodeAsync(latest ?? first, timestamp).ConfigureAwait(false);
+                        lastTimestamp = timestamp;
+                    }
+                    tick = clock.WaitForNextTickAsync(token).AsTask();
+                }
             }
         }
         finally
         {
+            latest?.Dispose();
             audioCancellation.Cancel();
             await audio.ConfigureAwait(false);
         }
@@ -206,9 +301,9 @@ public sealed class Recorder
             }
         }
 
-        async ValueTask EncodeAsync(Direct3D11CaptureFrame frame)
+        async ValueTask EncodeAsync(Direct3D11CaptureFrame frame, long timestamp)
         {
-            await encoder.EncodeAsync(frame, frame.SystemRelativeTime.Ticks - origin, sample =>
+            await encoder.EncodeAsync(frame, timestamp, sample =>
             {
                 lock (gate)
                 {
@@ -233,30 +328,30 @@ public sealed class Recorder
         }
     }
 
-    private static async ValueTask<Direct3D11CaptureFrame> ReadFrameAsync(
-        GraphicsCapture capture, CaptureSource source, CancellationToken token)
+    private static async Task RequireFramesAsync(Task<bool> frames, CancellationToken token)
     {
-        if (capture.Frames.TryRead(out var available))
-            return available;
-
-        while (true)
+        try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(1000);
-            try
-            {
-                return await capture.Frames.ReadAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (System.Threading.Channels.ChannelClosedException error)
-            {
-                throw new SourceInterruptedException(error.InnerException?.Message ?? "Capture was interrupted.");
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            {
-                if (!CaptureSources.IsAvailable(source))
-                    throw new SourceInterruptedException("The selected source is unavailable.");
+            if (await frames.ConfigureAwait(false))
+                return;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            throw new SourceInterruptedException(error.Message);
+        }
+        throw new SourceInterruptedException("Capture was interrupted.");
+    }
 
-            }
+    private static async ValueTask<Direct3D11CaptureFrame> ReadFrameAsync(
+        GraphicsCapture capture, CancellationToken token)
+    {
+        try
+        {
+            return await capture.Frames.ReadAsync(token).ConfigureAwait(false);
+        }
+        catch (System.Threading.Channels.ChannelClosedException error)
+        {
+            throw new SourceInterruptedException(error.InnerException?.Message ?? "Capture was interrupted.");
         }
     }
 

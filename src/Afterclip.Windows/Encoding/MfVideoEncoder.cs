@@ -16,6 +16,7 @@ public sealed class MfVideoEncoder : IDisposable
     private static readonly Guid DisableFrameRateConversion = new("2c0afa19-7a97-4d5a-9ee8-16d4fc518d8c");
     private static readonly Guid CodecApi = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
     private static readonly Guid LowLatency = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
+    private static readonly Guid ForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
     private static readonly Guid GopSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
     private readonly EncodingPreset preset;
     private readonly AvcBitstream bitstream = new();
@@ -27,6 +28,7 @@ public sealed class MfVideoEncoder : IDisposable
     private readonly IMFSample? encoderOutput;
     private readonly long frameDuration;
     private bool disposed;
+    private long nextKeyFrame = TimeSpan.TicksPerSecond * 2;
     private readonly uint encoderInputStream;
     private readonly uint encoderOutputStream;
 
@@ -113,6 +115,12 @@ public sealed class MfVideoEncoder : IDisposable
         processor.ProcessInput(0, input, 0);
         using var converted = ReadOutput(processor, 0, null)
             ?? throw new InvalidOperationException("The GPU video processor did not return a frame.");
+
+        if (timestamp >= nextKeyFrame)
+        {
+            SetCodecValue(encoder, ForceKeyFrame, 19, 1);
+            nextKeyFrame = timestamp + TimeSpan.TicksPerSecond * 2;
+        }
 
         if (events != null)
         {
@@ -269,7 +277,13 @@ public sealed class MfVideoEncoder : IDisposable
         [FieldOffset(8)] public uint Value;
     }
 
-    private static unsafe void ConfigureCodec(IMFTransform transform, int framesPerSecond)
+    private static void ConfigureCodec(IMFTransform transform, int framesPerSecond)
+    {
+        SetCodecValue(transform, LowLatency, 11, ushort.MaxValue);
+        SetCodecValue(transform, GopSize, 19, (uint)framesPerSecond * 2);
+    }
+
+    private static unsafe void SetCodecValue(IMFTransform transform, Guid key, ushort type, uint data)
     {
         Guid iid = CodecApi;
         if (Marshal.QueryInterface(transform.NativePointer, in iid, out nint api) < 0)
@@ -277,11 +291,7 @@ public sealed class MfVideoEncoder : IDisposable
         try
         {
             var set = (delegate* unmanaged[Stdcall]<nint, Guid*, CodecValue*, int>)(*(nint**)api)[9];
-            Guid key = LowLatency;
-            var value = new CodecValue { Type = 11, Value = ushort.MaxValue };
-            _ = set(api, &key, &value);
-            key = GopSize;
-            value = new CodecValue { Type = 19, Value = (uint)framesPerSecond * 2 };
+            var value = new CodecValue { Type = type, Value = data };
             _ = set(api, &key, &value);
         }
         finally
