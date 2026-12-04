@@ -20,8 +20,7 @@ public partial class SettingsWindow : Window
     private const int SaveHotkeyId = 1;
     private readonly IReplayRecorder recorder = new Recorder();
     private readonly Forms.NotifyIcon tray;
-    private readonly Forms.ToolStripMenuItem trayArm;
-    private readonly Forms.ToolStripMenuItem traySave;
+    private readonly TrayMenu trayMenu = new();
     private readonly DispatcherTimer timer;
     private Profile profile;
     private bool loading = true;
@@ -46,19 +45,13 @@ public partial class SettingsWindow : Window
         SignInBox.IsChecked = profile.ArmAtSignIn;
         PopulateSources(profile.SourceIdentity, allowDefault: profile.SourceIdentity == null);
 
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Settings", null, (_, _) => ShowSettings());
-        trayArm = (Forms.ToolStripMenuItem)menu.Items.Add("Arm", null, async (_, _) => await ToggleAsync());
-        traySave = (Forms.ToolStripMenuItem)menu.Items.Add("Save replay", null, async (_, _) => await SaveAsync());
-        menu.Items.Add("Exit", null, async (_, _) => await ExitAsync());
         tray = new Forms.NotifyIcon
         {
             Icon = System.Drawing.SystemIcons.Application,
-            ContextMenuStrip = menu,
             Text = "Afterclip · Paused",
             Visible = true
         };
-        tray.DoubleClick += (_, _) => ShowSettings();
+        tray.MouseClick += TrayClicked;
 
         nint handle = new WindowInteropHelper(this).EnsureHandle();
         windowSource = HwndSource.FromHwnd(handle);
@@ -91,6 +84,27 @@ public partial class SettingsWindow : Window
 
     private CaptureMode Mode => ModeBox.SelectedIndex == 1 ? CaptureMode.Application : CaptureMode.Display;
     private bool Active => recorder.Status.State is RecorderState.Armed or RecorderState.Starting or RecorderState.Interrupted;
+
+    private async void TrayClicked(object? sender, Forms.MouseEventArgs e)
+    {
+        if (exiting)
+            return;
+        if (e.Button == Forms.MouseButtons.Left)
+        {
+            ShowSettings();
+            return;
+        }
+        if (e.Button != Forms.MouseButtons.Right)
+            return;
+
+        switch (trayMenu.Show(Active, !busy, SaveButton.IsEnabled))
+        {
+            case 1: ShowSettings(); break;
+            case 2: await ToggleAsync(); break;
+            case 3: await SaveAsync(); break;
+            case 4: await ExitAsync(); break;
+        }
+    }
 
     private void ShowSettings()
     {
@@ -277,10 +291,10 @@ public partial class SettingsWindow : Window
         bool active = status.State is RecorderState.Armed or RecorderState.Starting or RecorderState.Interrupted;
         StatusText.Text = status.Message;
         AvailableText.Text = $"{status.Available.TotalSeconds:0.0} seconds available · {status.DroppedFrames} dropped frames";
-        ArmButton.Content = trayArm.Text = active ? "Pause" : "Arm";
-        SaveButton.IsEnabled = traySave.Enabled = status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
+        ArmButton.Content = active ? "Disarm" : "Arm";
+        SaveButton.IsEnabled = status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
         tray.Text = $"Afterclip · {status.State}";
-        ArmButton.IsEnabled = trayArm.Enabled = ModeBox.IsEnabled = SourceBox.IsEnabled =
+        ArmButton.IsEnabled = ModeBox.IsEnabled = SourceBox.IsEnabled =
             QualityBox.IsEnabled = LengthBox.IsEnabled = MicBox.IsEnabled = SignInBox.IsEnabled = !busy && !exiting;
         if (active && !exiting)
             timer.Start();
@@ -316,7 +330,7 @@ public partial class SettingsWindow : Window
             windowSource.RemoveHook(HandleMessage);
         }
         tray.Visible = false;
-        tray.ContextMenuStrip?.Dispose();
+        trayMenu.Dispose();
         tray.Dispose();
         Application.Current.Shutdown();
     }
