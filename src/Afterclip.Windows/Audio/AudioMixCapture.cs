@@ -23,7 +23,7 @@ internal static class AudioMixCapture
         using var encoder = new MfAacEncoder();
         using var devices = new MMDeviceEnumerator();
         var notifications = new EndpointChanges();
-        devices.RegisterEndpointNotificationCallback(notifications);
+        Marshal.ThrowExceptionForHR(devices.RegisterEndpointNotificationCallback(notifications));
         var inputs = new Dictionary<string, Input>(StringComparer.OrdinalIgnoreCase);
         Input? application = null;
         var ring = new int[RingFrames * Channels];
@@ -203,6 +203,7 @@ internal static class AudioMixCapture
         }
     }
 
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
     private sealed class EndpointChanges : IMMNotificationClient
     {
         private int changed = 1;

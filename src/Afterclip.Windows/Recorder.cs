@@ -217,6 +217,7 @@ public sealed class Recorder : IReplayRecorder
         firstFrameTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
         using var encoder = new MfVideoEncoder(first, preset);
         long origin = first.SystemRelativeTime.Ticks;
+        long minimumSpacing = (TimeSpan.TicksPerSecond / preset.FramesPerSecond) * 3 / 4;
         bool started = false;
         string? audioWarning = null;
         using var audioCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -243,7 +244,7 @@ public sealed class Recorder : IReplayRecorder
                             latest.Dispose();
                         latest = frame;
                         long timestamp = frame.SystemRelativeTime.Ticks - origin;
-                        if (timestamp > lastTimestamp)
+                        if (timestamp - lastTimestamp >= minimumSpacing)
                         {
                             await EncodeAsync(frame, timestamp).ConfigureAwait(false);
                             lastTimestamp = timestamp;
