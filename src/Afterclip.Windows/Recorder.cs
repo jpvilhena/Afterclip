@@ -1,6 +1,7 @@
 using Afterclip.Core;
 using Afterclip.Core.Export;
 using Afterclip.Windows.Capture;
+using Afterclip.Windows.Audio;
 using Afterclip.Windows.Encoding;
 using Windows.Graphics.Capture;
 using System.Runtime.InteropServices;
@@ -43,7 +44,7 @@ public sealed class Recorder
         }
     }
 
-    public void Arm(CaptureSource source, EncodingPreset preset, int seconds)
+    public void Arm(CaptureSource source, EncodingPreset preset, int seconds, bool microphone)
     {
         if (captureTask is { IsCompleted: false })
             return;
@@ -56,7 +57,8 @@ public sealed class Recorder
             message = "Starting capture";
             droppedFrames = 0;
         }
-        captureTask = Task.Run(() => RunAsync(source, preset, seconds, cancellation.Token));
+        var token = cancellation.Token;
+        captureTask = Task.Run(() => RunAsync(source, preset, seconds, microphone, token));
     }
 
     public async Task PauseAsync()
@@ -64,6 +66,8 @@ public sealed class Recorder
         cancellation?.Cancel();
         if (captureTask != null)
             await captureTask.ConfigureAwait(false);
+        cancellation?.Dispose();
+        cancellation = null;
         SetStatus(RecorderState.Paused, "Paused");
     }
 
@@ -98,7 +102,7 @@ public sealed class Recorder
         }
     }
 
-    private async Task RunAsync(CaptureSource source, EncodingPreset preset, int seconds, CancellationToken token)
+    private async Task RunAsync(CaptureSource source, EncodingPreset preset, int seconds, bool microphone, CancellationToken token)
     {
         try
         {
@@ -118,7 +122,7 @@ public sealed class Recorder
 
                 try
                 {
-                    await CaptureAsync(source, preset, seconds, token).ConfigureAwait(false);
+                    await CaptureAsync(source, preset, seconds, microphone, token).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is SourceInterruptedException ||
                     (error is COMException or InvalidOperationException && !CaptureSources.IsAvailable(source)))
@@ -140,28 +144,66 @@ public sealed class Recorder
         }
     }
 
-    private async Task CaptureAsync(CaptureSource source, EncodingPreset preset, int seconds, CancellationToken token)
+    private async Task CaptureAsync(CaptureSource source, EncodingPreset preset, int seconds, bool microphone, CancellationToken token)
     {
         using var capture = new GraphicsCapture(source, preset.FramesPerSecond);
         using var first = await ReadFrameAsync(capture, source, token).ConfigureAwait(false);
         using var encoder = new MfVideoEncoder(first, preset);
         long origin = first.SystemRelativeTime.Ticks;
         bool started = false;
-        await EncodeAsync(first).ConfigureAwait(false);
-        first.Dispose();
-
-        long nextSourceCheck = Environment.TickCount64 + 500;
-        while (!token.IsCancellationRequested)
+        string? audioWarning = null;
+        using var audioCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var audio = Task.Run(CaptureAudioAsync);
+        try
         {
-            if (Environment.TickCount64 >= nextSourceCheck)
-            {
-                if (!CaptureSources.IsAvailable(source))
-                    throw new SourceInterruptedException("The selected source is unavailable.");
-                nextSourceCheck = Environment.TickCount64 + 500;
-            }
+            await EncodeAsync(first).ConfigureAwait(false);
+            first.Dispose();
 
-            using var frame = await ReadFrameAsync(capture, source, token).ConfigureAwait(false);
-            await EncodeAsync(frame).ConfigureAwait(false);
+            long nextSourceCheck = Environment.TickCount64 + 500;
+            while (!token.IsCancellationRequested)
+            {
+                if (Environment.TickCount64 >= nextSourceCheck)
+                {
+                    if (!CaptureSources.IsAvailable(source))
+                        throw new SourceInterruptedException("The selected source is unavailable.");
+                    nextSourceCheck = Environment.TickCount64 + 500;
+                }
+
+                using var frame = await ReadFrameAsync(capture, source, token).ConfigureAwait(false);
+                await EncodeAsync(frame).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            audioCancellation.Cancel();
+            await audio.ConfigureAwait(false);
+        }
+
+        async Task CaptureAudioAsync()
+        {
+            try
+            {
+                await AudioMixCapture.RunAsync(source, microphone, origin, sample =>
+                {
+                    lock (gate)
+                    {
+                        if (started)
+                            replay.AddAudio(sample);
+                    }
+                }, audioCancellation.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (audioCancellation.IsCancellationRequested)
+            {
+            }
+            catch (Exception error)
+            {
+                lock (gate)
+                {
+                    audioWarning = $"Audio stopped. {error.Message}";
+                    if (started)
+                        message = $"Armed · {source.Label} · {audioWarning}";
+                }
+            }
         }
 
         async ValueTask EncodeAsync(Direct3D11CaptureFrame frame)
@@ -177,10 +219,10 @@ public sealed class Recorder
                         replay.Reset(TimeSpan.FromSeconds(seconds));
 
                         format = new StreamFormat(encoder.Width, encoder.Height, encoder.Configuration,
-                            48_000, 2, ReadOnlyMemory<byte>.Empty);
+                            MfAacEncoder.SampleRate, MfAacEncoder.Channels, MfAacEncoder.Configuration);
                         clipName = source.ClipName;
                         state = RecorderState.Armed;
-                        message = $"Armed · {source.Label}";
+                        message = audioWarning == null ? $"Armed · {source.Label}" : $"Armed · {source.Label} · {audioWarning}";
                         started = true;
                     }
 

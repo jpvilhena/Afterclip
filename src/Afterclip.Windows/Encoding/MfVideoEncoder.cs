@@ -193,7 +193,7 @@ public sealed class MfVideoEncoder : IDisposable
         public nint Events;
     }
 
-    private static unsafe IMFSample? ReadOutput(IMFTransform transform, int streamId, IMFSample? provided)
+    internal static unsafe IMFSample? ReadOutput(IMFTransform transform, int streamId, IMFSample? provided)
     {
         nint callerSample = provided?.NativePointer ?? 0;
         var buffer = new NativeOutput { StreamId = streamId, Sample = callerSample };

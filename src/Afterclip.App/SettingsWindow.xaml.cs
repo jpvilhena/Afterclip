@@ -77,7 +77,15 @@ public partial class SettingsWindow : Window
     {
         if (!profile.ArmAtSignIn)
             return false;
-        Arm();
+        if (SourceBox.SelectedItem == null && profile.SourceIdentity is { } identity)
+        {
+            var source = new CaptureSource(profile.Mode, 0, "Saved capture source", "Desktop", identity);
+            var preset = EncodingPreset.LaunchPresets[Math.Clamp(profile.Preset, 0, EncodingPreset.LaunchPresets.Count - 1)];
+            recorder.Arm(source, preset, profile.Seconds, profile.Microphone);
+            UpdateStatus();
+        }
+        else
+            Arm();
         return true;
     }
 
@@ -105,15 +113,19 @@ public partial class SettingsWindow : Window
 
     private void RefreshSources(object sender, RoutedEventArgs e)
     {
+        if (busy || exiting)
+            return;
+        var previous = SourceBox.SelectedItem as CaptureSource;
         loading = true;
-        PopulateSources((SourceBox.SelectedItem as CaptureSource)?.Identity ?? profile.SourceIdentity, true);
+        PopulateSources(previous?.Identity ?? profile.SourceIdentity, previous == null && profile.SourceIdentity == null);
         loading = false;
-        SourceChanged(sender, null);
+        if (SourceBox.SelectedItem is CaptureSource current && previous?.Handle != current.Handle)
+            SourceChanged(sender, null);
     }
 
     private void ModeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (loading)
+        if (loading || busy || exiting)
             return;
         loading = true;
         PopulateSources(null, true);
@@ -123,29 +135,40 @@ public partial class SettingsWindow : Window
 
     private async void SourceChanged(object sender, SelectionChangedEventArgs? e)
     {
-        if (loading || exiting)
+        if (loading || exiting || busy)
             return;
-        bool restart = Active;
-        if (restart)
-            await recorder.PauseAsync();
-        recorder.Clear();
-        Persist();
-        if (restart)
-            Arm();
-        UpdateStatus();
+        await ApplySettingsAsync(sourceChanged: true, restart: Active);
     }
 
     private async void SettingsChanged(object sender, RoutedEventArgs e)
     {
-        if (loading || exiting)
+        if (loading || exiting || busy)
             return;
-        Persist();
-        if (Active && sender != SignInBox)
-        {
-            await recorder.PauseAsync();
-            Arm();
-        }
+        await ApplySettingsAsync(sourceChanged: false, restart: Active && sender != SignInBox);
+    }
+
+    private async Task ApplySettingsAsync(bool sourceChanged, bool restart)
+    {
+        busy = true;
         UpdateStatus();
+        try
+        {
+            if (restart)
+                await recorder.PauseAsync();
+            if (sourceChanged)
+                recorder.Clear();
+            if (exiting)
+                return;
+
+            Persist();
+            if (restart)
+                Arm();
+        }
+        finally
+        {
+            busy = false;
+            UpdateStatus();
+        }
     }
 
     private void ChooseFolder(object sender, RoutedEventArgs e)
@@ -182,6 +205,7 @@ public partial class SettingsWindow : Window
         if (busy || exiting)
             return;
         busy = true;
+        UpdateStatus();
         try
         {
             if (Active)
@@ -206,7 +230,7 @@ public partial class SettingsWindow : Window
         if (QualityBox.SelectedItem is not EncodingPreset preset)
             return;
         Persist();
-        recorder.Arm(source, preset, profile.Seconds);
+        recorder.Arm(source, preset, profile.Seconds, profile.Microphone);
         UpdateStatus();
     }
 
@@ -256,6 +280,12 @@ public partial class SettingsWindow : Window
         ArmButton.Content = trayArm.Text = active ? "Pause" : "Arm";
         SaveButton.IsEnabled = traySave.Enabled = status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
         tray.Text = $"Afterclip · {status.State}";
+        ArmButton.IsEnabled = trayArm.Enabled = ModeBox.IsEnabled = SourceBox.IsEnabled =
+            QualityBox.IsEnabled = LengthBox.IsEnabled = MicBox.IsEnabled = SignInBox.IsEnabled = !busy && !exiting;
+        if (active && !exiting)
+            timer.Start();
+        else
+            timer.Stop();
     }
 
     protected override void OnClosing(CancelEventArgs e)

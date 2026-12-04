@@ -16,6 +16,7 @@ public sealed class GraphicsCapture : IDisposable
     private readonly int width;
     private readonly int height;
     private long nextFrame;
+    private long lastFrame;
     private long droppedFrames;
     private int disposed;
 
@@ -50,6 +51,11 @@ public sealed class GraphicsCapture : IDisposable
                 session = pool.CreateCaptureSession(item);
                 try
                 {
+                    bool nativeFrameLimit = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)
+                        && global::Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent(
+                            "Windows.Graphics.Capture.GraphicsCaptureSession", "MinUpdateInterval");
+                    if (nativeFrameLimit)
+                        session.MinUpdateInterval = TimeSpan.FromTicks(interval - TimeSpan.TicksPerMillisecond);
                     item.Closed += OnClosed;
                     pool.FrameArrived += OnFrame;
                     session.StartCapture();
@@ -93,7 +99,7 @@ public sealed class GraphicsCapture : IDisposable
         try
         {
             frame = sender.TryGetNextFrame();
-            if (frame == null || frame.SystemRelativeTime.Ticks < nextFrame)
+            if (frame == null)
                 return;
 
             if (frame.ContentSize.Width != Width || frame.ContentSize.Height != Height)
@@ -103,9 +109,15 @@ public sealed class GraphicsCapture : IDisposable
             }
 
             long timestamp = frame.SystemRelativeTime.Ticks;
+            if (timestamp + TimeSpan.TicksPerMillisecond < nextFrame || timestamp - lastFrame < interval * 3 / 4)
+                return;
+
+            lastFrame = timestamp;
             // Advance on a fixed cadence so jitter around a frame boundary does not
             // turn a 60 Hz source into a 20 Hz recording.
-            nextFrame = nextFrame == 0 ? timestamp + interval : timestamp + interval - (timestamp - nextFrame) % interval;
+            nextFrame = nextFrame == 0
+                ? timestamp + interval
+                : nextFrame + interval * (1 + Math.Max(0, (timestamp - nextFrame) / interval));
             if (frames.Writer.TryWrite(frame))
                 frame = null;
         }
