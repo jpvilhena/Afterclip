@@ -77,6 +77,9 @@ these samples and do not establish the absence of GPU copies.
 | Quiet desktop, 720p15 CPU | 2.9% / 8.1% | 162 MiB | 0.0% | 0 | 23 ms |
 | Animated window, 720p30 hardware | 2.7% / 12.6% | 119 MiB | 6.4% | 0 | 26 ms |
 
-These exports contained about eight seconds of footage. The integrated-GPU
+These exports contained about eight seconds of footage. A separate 11-second
+application-mode flash-and-pulse test matched nine events. The decoded audio
+onsets followed their corresponding flashes by 7–33 ms, including the test
+fixture's display and playback latency. The integrated-GPU
 run, GPU-heavy game runs, long-run A/V drift, and full-history export timings
 are outstanding.
