@@ -52,17 +52,13 @@ public sealed class MfVideoEncoder : IDisposable
 
             processor = CreateProcessor(firstFrame.ContentSize.Width, firstFrame.ContentSize.Height);
             bool hardware = preset.Encoder == EncoderImplementation.MediaFoundationHardware;
-            using var activations = MFTEnumEx(EncoderCategory, hardware ? 4u : 1u,
+            activation = MfEncoderActivation.Find(EncoderCategory, hardware ? 4u : 1u,
                 new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.NV12 },
-                new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.H264 });
-            activation = activations.FirstOrDefault()
+                new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.H264 })
                 ?? throw new InvalidOperationException(hardware
                     ? "Hardware H.264 encoding is unavailable. Select the CPU preset."
                     : "The Media Foundation software H.264 encoder is unavailable.");
 
-            // The collection releases its enumeration references at the end of this scope.
-            Marshal.AddRef(activation.NativePointer);
-            activation = new IMFActivate(activation.NativePointer);
             encoder = activation.ActivateObject<IMFTransform>();
             if (hardware)
             {

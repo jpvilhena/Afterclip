@@ -22,12 +22,10 @@ internal sealed class MfAacEncoder : IDisposable
         MFStartup(false).CheckError();
         try
         {
-            using var activations = MFTEnumEx(EncoderCategory, 1,
+            activation = MfEncoderActivation.Find(EncoderCategory, 1,
                 new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Audio, GuidSubtype = AudioFormatGuids.Pcm },
-                new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Audio, GuidSubtype = AudioFormatGuids.Aac });
-            var candidate = activations.FirstOrDefault() ?? throw new InvalidOperationException("The AAC encoder is unavailable.");
-            System.Runtime.InteropServices.Marshal.AddRef(candidate.NativePointer);
-            activation = new IMFActivate(candidate.NativePointer);
+                new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Audio, GuidSubtype = AudioFormatGuids.Aac })
+                ?? throw new InvalidOperationException("The AAC encoder is unavailable.");
             transform = activation.ActivateObject<IMFTransform>();
             using var pcm = CreateType(AudioFormatGuids.Pcm, SampleRate * BytesPerFrame);
             pcm.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)BytesPerFrame);
