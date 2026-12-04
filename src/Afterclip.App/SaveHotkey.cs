@@ -6,7 +6,7 @@ internal readonly record struct SaveHotkey(Key Key, ModifierKeys Modifiers)
 {
     public static SaveHotkey Default => new(Key.F10, ModifierKeys.Control | ModifierKeys.Shift);
 
-    public uint NativeModifiers =>
+    internal uint NativeModifiers =>
         (Modifiers.HasFlag(ModifierKeys.Alt) ? 1u : 0u) |
         (Modifiers.HasFlag(ModifierKeys.Control) ? 2u : 0u) |
         (Modifiers.HasFlag(ModifierKeys.Shift) ? 4u : 0u) |

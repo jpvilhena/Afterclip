@@ -303,7 +303,7 @@ public partial class SettingsWindow : Window
         StatusText.Text = status.Message;
         AvailableText.Text = $"{status.Available.TotalSeconds:0.0} seconds available · {status.DroppedFrames} dropped frames";
         ArmButton.Content = status.State == RecorderState.Disarming ? "Disarming…" : active ? "Disarm" : "Arm";
-        SaveButton.IsEnabled = active && status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
+        SaveButton.IsEnabled = status.State != RecorderState.Disarming && status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
         tray.Text = $"Afterclip · {status.State}";
         ArmButton.IsEnabled = ModeBox.IsEnabled = SourceBox.IsEnabled =
             QualityBox.IsEnabled = LengthBox.IsEnabled = MicBox.IsEnabled = SignInBox.IsEnabled = !busy && !exiting;
@@ -445,7 +445,7 @@ public partial class SettingsWindow : Window
 
     private bool TryRegisterHotkey(SaveHotkey hotkey)
     {
-        int key = KeyInterop.VirtualKeyFromKey(hotkey.Key);
+        int key = Enum.IsDefined(hotkey.Key) ? KeyInterop.VirtualKeyFromKey(hotkey.Key) : 0;
         hotkeyRegistered = windowSource != null && key > 0 &&
             RegisterHotKey(windowSource.Handle, SaveHotkeyId, 0x4000 | hotkey.NativeModifiers, (uint)key);
         return hotkeyRegistered;
