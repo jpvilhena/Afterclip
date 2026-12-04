@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Afterclip.App/Afterclip.App.csproj" />
+    <Project Path="src/Afterclip.Core/Afterclip.Core.csproj" />
+    <Project Path="src/Afterclip.Windows/Afterclip.Windows.csproj" />
+  </Folder>
+</Solution>

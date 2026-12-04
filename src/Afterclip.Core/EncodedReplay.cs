@@ -7,7 +7,7 @@ public sealed class EncodedReplay
     private readonly LinkedList<EncodedSample> audio = new();
     private readonly Queue<long> keyFrames = new();
     private readonly long byteLimit;
-    private readonly long historyTicks;
+    private long historyTicks;
     private long liveBytes;
     private HashSet<EncodedSample>? pinned;
     private long retiredBytes;
@@ -32,10 +32,17 @@ public sealed class EncodedReplay
         }
     }
 
-    public void Reset()
+    public void Reset(TimeSpan? history = null)
     {
         lock (gate)
         {
+            if (history is { } duration)
+            {
+                if (duration <= TimeSpan.Zero)
+                    throw new ArgumentOutOfRangeException(nameof(history));
+                historyTicks = duration.Ticks;
+            }
+
             TrimBefore(video, long.MaxValue);
             TrimBefore(audio, long.MaxValue);
             keyFrames.Clear();
