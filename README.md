@@ -5,12 +5,12 @@ window while armed and saves the most recent footage as an H.264/AAC MP4.
 
 ## Windows x64 preview
 
-Afterclip v0.1.0 runs on Windows 11 x64. Both downloads include the .NET
+Afterclip v0.1.1 runs on Windows 11 x64. Both downloads include the .NET
 runtime and can run without installation.
 
 - **Portable ZIP** — Extract the ZIP to a folder and launch `Afterclip.exe`.
   Keep the extracted files together.
-- **Standalone EXE** — Launch `Afterclip-v0.1.0-win-x64.exe` directly. It
+- **Standalone EXE** — Launch `Afterclip-v0.1.1-win-x64.exe` directly. It
   extracts its bundled native dependencies to a local temporary cache.
 
 Both downloads are unpackaged, so Windows can display its capture border.
@@ -59,7 +59,7 @@ The script writes to `src/Afterclip.App/bin/packages`. Publish the signed
 the corresponding version tag, for example `v1.0.0`.
 
 To reproduce the preview downloads, run
-`./packaging/Build-Portable.ps1 -Version 0.1.0 -OutputDirectory ./src/Afterclip.App/bin/releases`.
+`./packaging/Build-Portable.ps1 -Version 0.1.1 -OutputDirectory ./src/Afterclip.App/bin/releases`.
 
 The default preset is 1080p30 hardware H.264. Use 720p30 for a smaller hardware
 preset. If hardware encoding is unavailable, choose the provisional 720p15 CPU
