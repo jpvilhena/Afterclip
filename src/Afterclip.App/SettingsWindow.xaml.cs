@@ -23,6 +23,7 @@ public partial class SettingsWindow : Window
     private const int SaveHotkeyId = 1;
     private readonly IReplayRecorder recorder = new Recorder();
     private readonly Forms.NotifyIcon tray;
+    private readonly System.Drawing.Icon armedIcon = TrayIcons.CreateArmed();
     private readonly TrayMenu trayMenu = new();
     private readonly DispatcherTimer timer;
     private Profile profile;
@@ -272,11 +273,11 @@ public partial class SettingsWindow : Window
         {
             var path = await pendingSave;
             Feedback.Text = path == null ? "No replay is available yet." : $"Saved {System.IO.Path.GetFileName(path)}";
-            if (!IsVisible && !exiting)
+            if (path != null && !exiting)
             {
-                tray.BalloonTipTitle = "Afterclip";
-                tray.BalloonTipText = Feedback.Text;
-                tray.ShowBalloonTip(2500);
+                string folder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!;
+                string folderName = new System.IO.DirectoryInfo(folder).Name;
+                tray.ShowBalloonTip(3500, "Afterclip", $"Clip saved in '{folderName}'", Forms.ToolTipIcon.Info);
             }
         }
         catch (Exception error)
@@ -304,7 +305,12 @@ public partial class SettingsWindow : Window
         AvailableText.Text = $"{status.Available.TotalSeconds:0.0} seconds available · {status.DroppedFrames} dropped frames";
         ArmButton.Content = status.State == RecorderState.Disarming ? "Disarming…" : active ? "Disarm" : "Arm";
         SaveButton.IsEnabled = status.State != RecorderState.Disarming && status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
-        tray.Text = $"Afterclip · {status.State}";
+        var icon = status.State == RecorderState.Armed ? armedIcon : System.Drawing.SystemIcons.Application;
+        if (!ReferenceEquals(tray.Icon, icon))
+            tray.Icon = icon;
+        string trayText = $"Afterclip · {status.State}";
+        if (tray.Text != trayText)
+            tray.Text = trayText;
         ArmButton.IsEnabled = ModeBox.IsEnabled = SourceBox.IsEnabled =
             QualityBox.IsEnabled = LengthBox.IsEnabled = MicBox.IsEnabled = SignInBox.IsEnabled = !busy && !exiting;
         if (active && !exiting)
@@ -346,6 +352,7 @@ public partial class SettingsWindow : Window
         tray.Visible = false;
         trayMenu.Dispose();
         tray.Dispose();
+        armedIcon.Dispose();
         Application.Current.Shutdown();
     }
 
