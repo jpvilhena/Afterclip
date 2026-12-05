@@ -34,20 +34,13 @@ try {
         $size = $asset.Size
         $bitmap = [System.Drawing.Bitmap]::new($size, $size)
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-        $accent = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(67, 224, 112))
+        $icon = [System.Drawing.Icon]::new((Join-Path $root 'src/Afterclip.App/Assets/Afterclip.ico'), $size, $size)
         try {
-            $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            $graphics.Clear([System.Drawing.Color]::FromArgb(26, 33, 50))
-            $graphics.FillPolygon([System.Drawing.Brushes]::White, [System.Drawing.PointF[]]@(
-                [System.Drawing.PointF]::new($size * 0.34, $size * 0.24),
-                [System.Drawing.PointF]::new($size * 0.34, $size * 0.70),
-                [System.Drawing.PointF]::new($size * 0.72, $size * 0.47)))
-            $graphics.FillEllipse($accent, [float]($size * 0.67), [float]($size * 0.68),
-                [float]($size * 0.18), [float]($size * 0.18))
+            $graphics.DrawIcon($icon, [System.Drawing.Rectangle]::new(0, 0, $size, $size))
             $bitmap.Save((Join-Path $assets ($asset.Name + '.png')), [System.Drawing.Imaging.ImageFormat]::Png)
         }
         finally {
-            $accent.Dispose()
+            $icon.Dispose()
             $graphics.Dispose()
             $bitmap.Dispose()
         }

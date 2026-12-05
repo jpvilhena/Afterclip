@@ -24,7 +24,8 @@ public partial class SettingsWindow : Window
     private const int SaveHotkeyId = 1;
     private readonly IReplayRecorder recorder = new Recorder();
     private readonly Forms.NotifyIcon tray;
-    private readonly System.Drawing.Icon armedIcon = TrayIcons.CreateArmed();
+    private readonly System.Drawing.Icon baseIcon;
+    private readonly System.Drawing.Icon armedIcon;
     private readonly TrayMenu trayMenu = new();
     private readonly DispatcherTimer timer;
     private Profile profile;
@@ -46,6 +47,8 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        baseIcon = TrayIcons.Load();
+        armedIcon = TrayIcons.CreateArmed(baseIcon);
         profile = Profile.Load();
         ModeBox.SelectedIndex = profile.Mode == CaptureMode.Application ? 1 : 0;
         QualityBox.ItemsSource = EncodingPreset.LaunchPresets;
@@ -61,7 +64,7 @@ public partial class SettingsWindow : Window
 
         tray = new Forms.NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = baseIcon,
             Text = "Afterclip · Paused",
             Visible = true
         };
@@ -319,7 +322,7 @@ public partial class SettingsWindow : Window
         AvailableText.Text = $"{status.Available.TotalSeconds:0.0} seconds available · {status.DroppedFrames} dropped frames";
         ArmButton.Content = status.State == RecorderState.Disarming ? "Disarming…" : active ? "Disarm" : "Arm";
         SaveButton.IsEnabled = status.State != RecorderState.Disarming && status.Available > TimeSpan.Zero && pendingSave == null && !exiting;
-        var icon = status.State == RecorderState.Armed ? armedIcon : System.Drawing.SystemIcons.Application;
+        var icon = status.State == RecorderState.Armed ? armedIcon : baseIcon;
         if (!ReferenceEquals(tray.Icon, icon))
             tray.Icon = icon;
         string trayText = $"Afterclip · {status.State}";
@@ -368,6 +371,7 @@ public partial class SettingsWindow : Window
         trayMenu.Dispose();
         tray.Dispose();
         armedIcon.Dispose();
+        baseIcon.Dispose();
         Application.Current.Shutdown();
     }
 

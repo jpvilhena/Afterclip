@@ -7,12 +7,21 @@ namespace Afterclip.App;
 
 internal static class TrayIcons
 {
-    public static Icon CreateArmed()
+    public static Icon Load()
+    {
+        var resource = System.Windows.Application.GetResourceStream(new Uri(
+            "pack://application:,,,/Assets/Afterclip.ico", UriKind.Absolute));
+        using var stream = resource!.Stream;
+        using var icon = new Icon(stream, 32, 32);
+        return (Icon)icon.Clone();
+    }
+
+    public static Icon CreateArmed(Icon baseIcon)
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.DrawIcon(SystemIcons.Application, new Rectangle(0, 0, 30, 30));
+        graphics.DrawIcon(baseIcon, new Rectangle(0, 0, 32, 32));
         using var outline = new SolidBrush(Color.FromArgb(255, 20, 36, 27));
         using var green = new SolidBrush(Color.FromArgb(255, 67, 224, 112));
         graphics.FillEllipse(outline, 16, 16, 16, 16);
