@@ -19,6 +19,33 @@ finishes any save in progress, and clears the in-memory replay. Closing the sett
 **Exit** from the tray to stop capture and close the app. Sign-in arming is
 opt-in. The clip folder defaults to **Videos\Afterclip**.
 
+The tray icon shows a green dot while capture is armed. Successful exports
+send a Windows notification naming the destination folder.
+
+### Borderless capture and updates
+
+Install the signed MSIX build and allow borderless capture when Windows asks
+the first time you arm. Unpackaged builds, denied consent, and another app
+requiring a border on the same source can leave the Windows indicator visible.
+
+Afterclip checks GitHub Releases on startup. **Check for updates** runs the
+same check on demand. When you approve an update, a packaged installation
+stages the signed MSIX for the next launch. Unpackaged builds open the release
+page after approval.
+
+To build a release, point the packaging script at the Windows SDK folder
+containing `makeappx.exe` and `signtool.exe`. Use a trusted code-signing
+certificate in the current user's certificate store, keeping the same package
+publisher across updates.
+
+```powershell
+.\packaging\Build-Msix.ps1 -Version 1.0.0 -SdkBin $sdkBin -CertificateThumbprint $thumbprint
+```
+
+The script writes to `src/Afterclip.App/bin/packages`. Publish the signed
+`Afterclip-win-x64.msix` or `Afterclip-win-arm64.msix` as a release asset with
+the corresponding version tag, for example `v1.0.0`.
+
 The default preset is 1080p30 hardware H.264. Use 720p30 for a smaller hardware
 preset. If hardware encoding is unavailable, choose the provisional 720p15 CPU
 preset. Preset dimensions are maxima and preserve the source aspect ratio.
