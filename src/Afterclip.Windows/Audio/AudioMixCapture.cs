@@ -126,15 +126,19 @@ internal static class AudioMixCapture
     {
         while (input.Capture.GetNextPacketSize() > 0)
         {
-            nint data = input.Capture.GetBuffer(out int count, out var flags, out _, out long qpc);
+            nint data = input.Capture.GetBuffer(out int count, out var flags, out long deviceFrame, out long qpc);
             try
             {
+                if (count == 0)
+                    continue;
+                long? clockFrame = (flags & AudioClientBufferFlags.TimestampError) != 0 || qpc <= 0
+                    ? null
+                    : (long)Math.Round((qpc - origin) * (double)SampleRate / TimeSpan.TicksPerSecond);
+                long start = input.Timeline.Place(count, deviceFrame, clockFrame, now,
+                    (flags & AudioClientBufferFlags.DataDiscontinuity) != 0, out long firstUnmixedFrame);
                 if ((flags & AudioClientBufferFlags.Silent) != 0 || data == 0)
                     continue;
-                long start = (flags & AudioClientBufferFlags.TimestampError) != 0
-                    ? now - count
-                    : (long)Math.Round((qpc - origin) * (double)SampleRate / TimeSpan.TicksPerSecond);
-                long from = Math.Max(cursor, start);
+                long from = Math.Max(cursor, firstUnmixedFrame);
                 long until = Math.Min(cursor + RingFrames, start + count);
                 var samples = new ReadOnlySpan<short>((void*)data, count * Channels);
                 for (long frame = from; frame < until; frame++)
@@ -175,6 +179,7 @@ internal static class AudioMixCapture
     {
         private readonly AudioClient client;
         public AudioCaptureClient Capture { get; }
+        public AudioPacketTimeline Timeline { get; } = new(SampleRate);
         public bool Failed { get; set; }
 
         public Input(AudioClient client, bool loopback, bool processLoopback = false)
