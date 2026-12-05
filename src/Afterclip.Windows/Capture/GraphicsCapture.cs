@@ -58,6 +58,7 @@ public sealed class GraphicsCapture : IDisposable
                         session.MinUpdateInterval = TimeSpan.FromTicks(interval - TimeSpan.TicksPerMillisecond);
                     item.Closed += OnClosed;
                     pool.FrameArrived += OnFrame;
+                    TryDisableCaptureBorder(session);
                     session.StartCapture();
                 }
                 catch
@@ -78,6 +79,15 @@ public sealed class GraphicsCapture : IDisposable
         {
             device.Dispose();
             throw;
+        }
+    }
+
+    private static void TryDisableCaptureBorder(GraphicsCaptureSession session)
+    {
+        try { session.IsBorderRequired = false; }
+        catch (UnauthorizedAccessException)
+        {
+            // Windows retains its indicator until this app has borderless capture consent.
         }
     }
 

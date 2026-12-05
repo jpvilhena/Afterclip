@@ -57,6 +57,8 @@
             <TextBlock x:Name="HotkeyText" Margin="12,0,0,0" VerticalAlignment="Center"/>
             <Button x:Name="EditHotkeyButton" Content="Edit hotkey" Margin="8,0,0,0" Click="EditHotkey"/>
         </StackPanel>
+        <Button x:Name="CheckUpdatesButton" Content="Check for updates" HorizontalAlignment="Left"
+                Margin="0,12,0,0" Click="CheckUpdates"/>
         <TextBlock x:Name="Feedback" Margin="0,10,0,0" TextWrapping="Wrap"/>
     </StackPanel>
 </Window>

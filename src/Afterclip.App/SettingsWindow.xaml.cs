@@ -6,6 +6,7 @@ using CaptureMode = Afterclip.Windows.Capture.CaptureMode;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -38,6 +39,9 @@ public partial class SettingsWindow : Window
     private bool multiplePrimaryKeys;
     private bool editingHotkey;
     private bool hotkeyRegistered;
+    private bool borderlessAccessChecked;
+    private readonly CancellationTokenSource updateCancellation = new();
+    private bool checkingUpdates;
 
     public SettingsWindow()
     {
@@ -237,7 +241,17 @@ public partial class SettingsWindow : Window
             if (Active)
                 await recorder.PauseAsync();
             else
-                Arm();
+            {
+                if (!borderlessAccessChecked)
+                {
+                    borderlessAccessChecked = true;
+                    string? warning = await BorderlessCapture.RequestAsync();
+                    if (warning != null)
+                        Feedback.Text = warning;
+                }
+                if (!exiting)
+                    Arm();
+            }
         }
         finally
         {
@@ -335,6 +349,7 @@ public partial class SettingsWindow : Window
         if (exiting)
             return;
         exiting = true;
+        updateCancellation.Cancel();
         editingHotkey = false;
         timer.Stop();
         UpdateStatus();
@@ -354,6 +369,75 @@ public partial class SettingsWindow : Window
         tray.Dispose();
         armedIcon.Dispose();
         Application.Current.Shutdown();
+    }
+
+    private async void CheckUpdates(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync(manual: true);
+
+    internal async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (checkingUpdates || exiting)
+            return;
+        checkingUpdates = true;
+        CheckUpdatesButton.IsEnabled = false;
+        if (manual)
+            Feedback.Text = "Checking for updates…";
+
+        CancellationToken token = updateCancellation.Token;
+        try
+        {
+            var release = await ReleaseUpdates.CheckAsync(token);
+            if (exiting)
+                return;
+            if (release == null)
+            {
+                if (manual)
+                    Feedback.Text = $"No newer release found. Installed version {ReleaseUpdates.Current.ToString(3)}.";
+                return;
+            }
+
+            string question = release.Installer == null
+                ? $"Afterclip {release.Tag} is available. Open the GitHub release page?"
+                : $"Afterclip {release.Tag} is available. Install it for the next launch?";
+            var choice = IsVisible
+                ? MessageBox.Show(this, question, "Afterclip update", MessageBoxButton.YesNo, MessageBoxImage.Information)
+                : MessageBox.Show(question, "Afterclip update", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (choice != MessageBoxResult.Yes || exiting)
+            {
+                if (manual && !exiting)
+                    Feedback.Text = $"Afterclip {release.Tag} is available.";
+                return;
+            }
+
+            if (release.Installer == null)
+            {
+                using var browser = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    ReleaseUpdates.DetailsUrl(release.Tag)) { UseShellExecute = true });
+                Feedback.Text = $"Opened the release page for Afterclip {release.Tag}.";
+                return;
+            }
+
+            Feedback.Text = "Installing the update for the next launch…";
+            await ReleaseUpdates.StageAsync(release.Installer, token);
+            if (!exiting)
+            {
+                Feedback.Text = "Update ready. Exit Afterclip and reopen it to use the new version.";
+                if (!IsVisible)
+                    tray.ShowBalloonTip(3500, "Afterclip", Feedback.Text, Forms.ToolTipIcon.Info);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is System.Net.Http.HttpRequestException or System.IO.IOException
+            or System.Text.Json.JsonException or Win32Exception or OperationCanceledException
+            or UnauthorizedAccessException or InvalidOperationException or COMException or System.Collections.Generic.KeyNotFoundException)
+        {
+            if (!exiting && (manual || error is COMException or UnauthorizedAccessException or InvalidOperationException))
+                Feedback.Text = $"Update unavailable. {error.Message}";
+        }
+        finally
+        {
+            checkingUpdates = false;
+            CheckUpdatesButton.IsEnabled = !exiting;
+        }
     }
 
     private void EditHotkey(object sender, RoutedEventArgs e)

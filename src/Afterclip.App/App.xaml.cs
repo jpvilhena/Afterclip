@@ -20,9 +20,9 @@ public partial class App : Application
 
         var window = new SettingsWindow();
         MainWindow = window;
-        if (e.Args.Contains("--signin") && window.StartFromSignIn())
-            return;
-        window.Show();
+        if (!(e.Args.Contains("--signin") && window.StartFromSignIn()))
+            window.Show();
+        _ = window.CheckForUpdatesAsync(manual: false);
     }
 
     protected override void OnExit(ExitEventArgs e)
